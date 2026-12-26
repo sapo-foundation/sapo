@@ -85,11 +85,10 @@ It defaults to `http://127.0.0.1:3000`. For a hosted build,
 set `SAPO_EXTENSION_WEBSITE_URL` to the hosted origin and use the same Convex
 deployment URLs as the hosted website.
 
-For Online, deploy the backend with Firefox origin support and add the exact
-origin to `SAPO_EXTENSION_ORIGINS` on that Convex deployment. Keep existing
-entries in the comma-separated list. Only translation and respelling accept these origins.
+Only the translation and respelling endpoints accept extension origins.
+Online requests still require a valid user token and active Polyglot access.
 
-- Firefox uses `moz-extension://<Internal UUID>`. Copy the **Internal UUID** shown
-  on the add-on card in `about:debugging` for the current profile. Check it again
-  after reinstalling. The extension ID is a separate value.
-- Chrome uses `chrome-extension://<extension-id>` from `chrome://extensions`.
+- Firefox assigns a different origin to each installation. No UUID registration is required.
+- For Chrome, add the exact `chrome-extension://<extension-id>` from
+  `chrome://extensions` to the comma-separated `SAPO_EXTENSION_ORIGINS` list
+  on the target Convex deployment. Preserve existing Chrome entries.

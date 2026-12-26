@@ -1,5 +1,4 @@
 import { HTTP_ROUTES } from "../../constants/http";
-import { parseString } from "../valueParsing";
 
 type CorsHeadersOptions = {
     contentType?: string;
@@ -8,54 +7,40 @@ type CorsHeadersOptions = {
     extraHeaders?: Record<string, string>;
 };
 
-const EXTENSION_ORIGIN_PATTERN =
-    /^(?:chrome-extension:\/\/[a-p]{32}|moz-extension:\/\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
+const CHROME_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
+const FIREFOX_ORIGIN = /^moz-extension:\/\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-function normalizeOrigin(origin: string): string {
-    return origin.trim().replace(/\/+$/, "");
+function isConfiguredOrigin(origin: string, configured: string | undefined): boolean {
+    if (!configured) return false;
+    return configured.split(",").some((entry) => entry.trim().replace(/\/+$/, "") === origin);
 }
 
-function parseConfiguredOrigins(rawValue: string | undefined): string[] {
-    const value = parseString(rawValue);
-    if (!value) {
-        return [];
+function getAllowedCorsOrigin(request: Request): string | null {
+    const origin = request.headers.get("origin");
+    if (!origin) return null;
+
+    if (origin.startsWith("https://") || origin.startsWith("http://")) {
+        return isConfiguredOrigin(origin, process.env.CLIENT_ORIGIN) ? origin : null;
     }
 
-    return value
-        .split(",")
-        .map(normalizeOrigin)
-        .filter((origin) => origin.length > 0);
-}
-
-export function getAllowedCorsOrigin(request: Request): string | null {
-    const rawRequestOrigin = request.headers.get("origin");
-    if (!rawRequestOrigin) {
+    const { pathname } = new URL(request.url);
+    if (
+        pathname !== HTTP_ROUTES.SAPOPINGUINO_TRANSLATE &&
+        pathname !== HTTP_ROUTES.SAPOPINGUINO_RESPELL
+    ) {
         return null;
     }
 
-    const requestOrigin = normalizeOrigin(rawRequestOrigin);
-    if (parseConfiguredOrigins(process.env.CLIENT_ORIGIN).includes(requestOrigin)) {
-        return requestOrigin;
+    // Firefox assigns a UUID per installation. User access is verified by authenticatedHttpAction.
+    if (FIREFOX_ORIGIN.test(origin)) return origin;
+    if (CHROME_ORIGIN.test(origin) && isConfiguredOrigin(origin, process.env.SAPO_EXTENSION_ORIGINS)) {
+        return origin;
     }
-
-    if (EXTENSION_ORIGIN_PATTERN.test(requestOrigin)) {
-        const path = new URL(request.url).pathname;
-        const isAiRoute =
-            path === HTTP_ROUTES.SAPOPINGUINO_TRANSLATE ||
-            path === HTTP_ROUTES.SAPOPINGUINO_RESPELL;
-        if (
-            isAiRoute &&
-            parseConfiguredOrigins(process.env.SAPO_EXTENSION_ORIGINS).includes(requestOrigin)
-        ) {
-            return requestOrigin;
-        }
-    }
-
     return null;
 }
 
 export function isAllowedCorsRequest(request: Request): boolean {
-    return !request.headers.get("origin") || getAllowedCorsOrigin(request) !== null;
+    return !request.headers.has("origin") || getAllowedCorsOrigin(request) !== null;
 }
 
 export function buildCorsResponseHeaders(

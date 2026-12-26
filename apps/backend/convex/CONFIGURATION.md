@@ -11,6 +11,11 @@ Use environment variables for secrets, deployment identity, and a small set of o
 | `EMAIL_TEST_MODE` | `false` | `true` or `false` | Explicitly enable Resend test mode for development. |
 | `SAPO_EXTENSION_ORIGINS` | unset | Comma-separated `chrome-extension://<id>` origins | Allowlisted Chrome extension origins for `/sapopinguino` and `/sapopinguino-translate`. |
 
+Firefox uses a separate UUID per installation. The translation and respelling routes accept
+well-formed `moz-extension://<uuid>` origins without registration. Any Firefox extension can
+send such an origin. Both routes verify the user token, subscription and quota independently.
+Keep `CLIENT_ORIGIN` for websites and `SAPO_EXTENSION_ORIGINS` for Chrome.
+
 ## Required deployment identity & secrets
 
 - **Auth:** `BETTER_AUTH_SECRET`, `CONVEX_SITE_URL`, `CLIENT_ORIGIN` (required for HTTP CORS; Better Auth falls back to `https://sapo.surf`), `DELETE_ACCOUNT_CALLBACK_URL` (defaults to `https://sapo.surf/delete-account`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and (for Apple Sign-In) `APPLE_CLIENT_ID`, `APPLE_APP_BUNDLE_IDENTIFIER` (required for native iOS), `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`.

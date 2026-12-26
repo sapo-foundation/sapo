@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
-import { HTTP_ROUTES } from "../constants/http";
-import { buildCorsResponseHeaders, getAllowedCorsOrigin, isAllowedCorsRequest } from "../model/http/cors";
+import { HTTP_ROUTES, POST_OPTIONS_METHODS } from "../constants/http";
+import { buildCorsResponseHeaders, isAllowedCorsRequest } from "../model/http/cors";
+import { handleCorsOptionsRequest } from "../model/http/responses";
 import { readBoundedJsonRequestBody, readBoundedRequestText } from "../model/http/requestBody";
 import {
     formatErrorMessage,
@@ -71,35 +72,100 @@ describe("http/cors", () => {
         expect(isAllowedCorsRequest(req)).toBe(false);
 
         process.env.CLIENT_ORIGIN = "https://sapo.surf/, https://www.sapo.surf/";
-        expect(getAllowedCorsOrigin(req)).toBe("https://sapo.surf");
-        const headers = buildCorsResponseHeaders(req, { allowedMethods: "POST, OPTIONS" });
+        expect(isAllowedCorsRequest(req)).toBe(true);
+        const headers = responseHeaders(req);
         expect(headers.get("Access-Control-Allow-Origin")).toBe("https://sapo.surf");
     });
 
-    it.each([chromeOrigin, firefoxOrigin])("scopes %s strictly to allowed AI routes", (origin) => {
-        const request = (path: string) =>
-            new Request(`https://app.convex.site${path}`, { headers: { Origin: origin } });
+    function request(origin: string, path: string, method = "POST") {
+        return new Request(`https://app.convex.site${path}`, { method, headers: { Origin: origin } });
+    }
 
-        process.env.SAPO_EXTENSION_ORIGINS = origin === chromeOrigin ? firefoxOrigin : chromeOrigin;
-        expect(isAllowedCorsRequest(request(HTTP_ROUTES.SAPOPINGUINO_TRANSLATE))).toBe(false);
+    function responseHeaders(req: Request) {
+        return buildCorsResponseHeaders(req, { allowedMethods: POST_OPTIONS_METHODS });
+    }
 
-        process.env.SAPO_EXTENSION_ORIGINS = `${chromeOrigin}, ${firefoxOrigin}/`;
-        for (const path of [HTTP_ROUTES.SAPOPINGUINO_TRANSLATE, HTTP_ROUTES.SAPOPINGUINO_RESPELL]) {
-            expect(getAllowedCorsOrigin(request(path))).toBe(origin);
-        }
-        expect(isAllowedCorsRequest(request(HTTP_ROUTES.SUBSCRIPTION_RECONCILIATION))).toBe(false);
-    });
+    function preflight(origin: string, path: string) {
+        return handleCorsOptionsRequest(request(origin, path, "OPTIONS"), responseHeaders);
+    }
 
-    it.each(["moz-extension://selection@sapo.surf", "moz-extension://*", `${firefoxOrigin}/page`])(
-        "rejects malformed Firefox origins even when configured: %s",
+    const aiRoutes = [HTTP_ROUTES.SAPOPINGUINO_TRANSLATE, HTTP_ROUTES.SAPOPINGUINO_RESPELL];
+
+    it.each([firefoxOrigin, "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"])(
+        "accepts %s without registration and echoes only that origin",
         (origin) => {
-            process.env.SAPO_EXTENSION_ORIGINS = origin;
-            const request = new Request(`https://app.convex.site${HTTP_ROUTES.SAPOPINGUINO_RESPELL}`, {
-                headers: { Origin: origin },
-            });
-            expect(isAllowedCorsRequest(request)).toBe(false);
+            for (const path of aiRoutes) {
+                expect(isAllowedCorsRequest(request(origin, path))).toBe(true);
+                const response = preflight(origin, path);
+                expect(response.status).toBe(204);
+                expect(response.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+                expect(response.headers.get("Vary")).toBe("Origin");
+                expect(response.headers.has("Access-Control-Allow-Credentials")).toBe(false);
+            }
+            process.env.SAPO_EXTENSION_ORIGINS = chromeOrigin;
+            for (const path of aiRoutes) {
+                const headers = responseHeaders(request(origin, path));
+                expect(headers.get("Access-Control-Allow-Origin")).toBe(origin);
+            }
         }
     );
+
+    it.each(aiRoutes)("requires an exact Chrome ID on %s", (path) => {
+        const req = request(chromeOrigin, path);
+        process.env.CLIENT_ORIGIN = chromeOrigin;
+        expect(isAllowedCorsRequest(req)).toBe(false);
+        process.env.SAPO_EXTENSION_ORIGINS = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        expect(isAllowedCorsRequest(req)).toBe(false);
+        process.env.SAPO_EXTENSION_ORIGINS += `, ${chromeOrigin}/`;
+        expect(isAllowedCorsRequest(req)).toBe(true);
+        expect(preflight(chromeOrigin, path).headers.get("Access-Control-Allow-Origin")).toBe(chromeOrigin);
+    });
+
+    it("keeps website access to subscription reconciliation separate from extension permissions", () => {
+        const path = HTTP_ROUTES.SUBSCRIPTION_RECONCILIATION;
+        process.env.CLIENT_ORIGIN = "http://127.0.0.1:3000, https://sapo.surf";
+        expect(isAllowedCorsRequest(request("http://127.0.0.1:3000", path))).toBe(true);
+        expect(preflight("https://sapo.surf", path).status).toBe(204);
+        expect(preflight("https://sapo.surf.example.invalid", path).status).toBe(403);
+    });
+
+    it.each([chromeOrigin, firefoxOrigin])("keeps %s off other routes even if misconfigured", (origin) => {
+        process.env.CLIENT_ORIGIN = origin;
+        process.env.SAPO_EXTENSION_ORIGINS = origin;
+        for (const path of [HTTP_ROUTES.SUBSCRIPTION_RECONCILIATION, "/sapopinguino-translate/extra"]) {
+            expect(isAllowedCorsRequest(request(origin, path))).toBe(false);
+            expect(preflight(origin, path).status).toBe(403);
+        }
+    });
+
+    it.each([
+        "",
+        "null",
+        "https://example.invalid",
+        "chrome-extension://invalid",
+        "moz-extension://selection@sapo.surf",
+        "moz-extension://*",
+        "moz-extension://12345678-1234-4321-aaaa-123456789abg",
+        `${firefoxOrigin}/`,
+        `${firefoxOrigin}/page`,
+        `${firefoxOrigin}.example.invalid`,
+        `${firefoxOrigin}:443`,
+        `${firefoxOrigin}, https://example.invalid`,
+    ])("rejects invalid or untrusted origin %s", (origin) => {
+        process.env.SAPO_EXTENSION_ORIGINS = origin;
+        for (const path of aiRoutes) {
+            expect(isAllowedCorsRequest(request(origin, path))).toBe(false);
+            const response = preflight(origin, path);
+            expect(response.status).toBe(403);
+            expect(response.headers.has("Access-Control-Allow-Origin")).toBe(false);
+        }
+    });
+
+    it("preserves requests without an Origin header", () => {
+        const req = new Request(`https://app.convex.site${HTTP_ROUTES.SAPOPINGUINO_TRANSLATE}`);
+        expect(isAllowedCorsRequest(req)).toBe(true);
+        expect(responseHeaders(req).has("Access-Control-Allow-Origin")).toBe(false);
+    });
 });
 
 describe("http/requestBody", () => {
