@@ -1,10 +1,12 @@
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { createManifest } from "./manifest";
 import { packageWllamaWorker } from "./wllama-build";
 
 const root = new URL("../", import.meta.url);
 const web = new URL("../../web/", import.meta.url);
-const output = new URL("./dist/", root);
+const firefox = process.argv.includes("--firefox");
+const output = new URL(firefox ? "./dist-firefox/" : "./dist/", root);
 const webEnvironment = await readFile(new URL(".env.local", web), "utf8").catch(() => "");
 const website = new URL(process.env.SAPO_EXTENSION_WEBSITE_URL ?? "http://127.0.0.1:3000");
 const useEnvironment = process.env.VITE_CONVEX_SITE_URL || process.env.VITE_CONVEX_URL;
@@ -52,34 +54,11 @@ function webOrigin(url: URL) {
 const websiteOrigin = webOrigin(website);
 const convexSiteOrigin = convexSite ? webOrigin(convexSite) : null;
 const convexOrigin = convex ? webOrigin(convex) : null;
-const extensionName = isLoopback(website) ? "SAPO (Local)" : "SAPO";
-const hostPermission = (url: URL) => `${url.protocol}//${url.hostname}/*`;
-const manifest = {
-    manifest_version: 3,
-    name: extensionName,
-    version: "0.1.0",
-    description: "Translate or respell selected text on a webpage with SAPO.",
-    minimum_chrome_version: "137",
-    action: {
-        default_popup: "popup.html",
-        default_title: extensionName,
-        default_icon: "sapo-icon.png",
-    },
-    icons: { 128: "sapo-icon.png" },
-    background: { service_worker: "background.js" },
-    options_ui: { page: "models.html", open_in_tab: true },
-    permissions: ["activeTab", "contextMenus", "offscreen", "scripting", "storage"],
-    host_permissions: [
-        ...new Set(
-            [website, ...(convexSite && convex ? [convexSite, convex] : [])].map(hostPermission),
-        ),
-    ],
-    optional_host_permissions: ["http://*/*", "https://*/*"],
-    content_security_policy: {
-        extension_pages:
-            "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none';",
-    },
-};
+const manifest = createManifest(
+    firefox ? "firefox" : "chrome",
+    isLoopback(website) ? "SAPO (Local)" : "SAPO",
+    [website, ...(convexSite && convex ? [convexSite, convex] : [])],
+);
 
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
@@ -97,6 +76,8 @@ const build = await Bun.build({
     loader: { ".css": "text" },
     minify: { syntax: true, whitespace: true },
     define: {
+        ...(firefox ? { chrome: "browser", "globalThis.chrome": "globalThis.browser" } : {}),
+        SAPO_FIREFOX: JSON.stringify(firefox),
         SAPO_WEBSITE_ORIGIN: JSON.stringify(websiteOrigin),
         SAPO_CONVEX_SITE_ORIGIN: JSON.stringify(convexSiteOrigin),
         SAPO_CONVEX_ORIGIN: JSON.stringify(convexOrigin),
@@ -132,7 +113,7 @@ await Promise.all([
         new URL("wllama-LICENCE.txt", output),
     ),
 ]);
-console.log(`Built Chrome extension at ${fileURLToPath(output)}`);
+console.log(`Built ${firefox ? "Firefox" : "Chrome"} extension at ${fileURLToPath(output)}`);
 console.log(`Sign-in website: ${websiteOrigin}`);
 if (!convexSiteOrigin || !convexOrigin)
     console.log("Set VITE_CONVEX_SITE_URL and VITE_CONVEX_URL to enable online mode.");

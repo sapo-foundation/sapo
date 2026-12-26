@@ -33,22 +33,15 @@ import type {
     TransformReply,
     TransformResult,
 } from "@/types/messages";
+import { browserModelStatus, modelPage, openModelRuntime } from "./model-runtime";
 
 const selectionMenuId = "sapo-selection";
-const offscreenPath = "offscreen.html";
+
 type ActiveTransform = { local: Preferences["local"]; usingLocal?: boolean };
 const activeTransforms = new Map<AbortController, ActiveTransform>();
 const browserProgress = new Map<string, (progress: TransformProgress) => void>();
-let creating: Promise<void> | undefined;
+
 let settingsQueue = Promise.resolve();
-
-function enforceStorageAccess() {
-    void chrome.storage.local
-        .setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })
-        .catch(() => undefined);
-}
-
-enforceStorageAccess();
 
 function queueSettings<T>(operation: () => Promise<T>) {
     const task = settingsQueue.then(operation);
@@ -57,23 +50,6 @@ function queueSettings<T>(operation: () => Promise<T>) {
         () => undefined,
     );
     return task;
-}
-
-function existingModelRuntime() {
-    return chrome.runtime.getContexts({
-        contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
-        documentUrls: [chrome.runtime.getURL(offscreenPath)],
-    });
-}
-
-async function browserModelStatus(): Promise<BrowserModelState> {
-    if (!(await existingModelRuntime()).length) return EMPTY_MODEL;
-    try {
-        return (await chrome.runtime.sendMessage({ type: "engine:status" })) ?? EMPTY_MODEL;
-    } catch (error) {
-        if (!(await existingModelRuntime()).length) return EMPTY_MODEL;
-        throw error;
-    }
 }
 
 function abortAffectedTransforms(previous: Preferences["local"], next: Preferences["local"]) {
@@ -114,29 +90,26 @@ async function selectionContext(): Promise<SelectionContext> {
     return { theme, provider: await localProvider(local, model) };
 }
 
-async function openModelRuntime() {
-    if (creating) return creating;
-    creating = (async () => {
-        if ((await existingModelRuntime()).length) return;
-        await chrome.offscreen.createDocument({
-            url: offscreenPath,
-            reasons: [chrome.offscreen.Reason.WORKERS, chrome.offscreen.Reason.BLOBS],
-            justification:
-                "Keep the optional on-device GGUF model and its inference worker in memory after the toolbar popup closes.",
-        });
-    })().finally(() => {
-        creating = undefined;
-    });
-    return creating;
-}
-
 function sendSelectionMessage(tabId: number, message: ContentMessage) {
     return chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
 }
 
+async function trySelectionMessage(tabId: number, message: ContentMessage) {
+    // Firefox logs a missing receiver even when we catch the rejected message.
+    if (SAPO_FIREFOX) {
+        const [frame] = await chrome.scripting.executeScript({
+            target: { tabId },
+            func: () =>
+                Boolean((globalThis as { sapoSelectionActive?: boolean }).sapoSelectionActive),
+        });
+        if (!frame?.result) return false;
+    }
+    return sendSelectionMessage(tabId, message);
+}
+
 async function useSelection(tabId: number, message: ContentMessage) {
     try {
-        if (await sendSelectionMessage(tabId, message)) return;
+        if (await trySelectionMessage(tabId, message)) return;
     } catch {
         // The first invocation on a page needs to inject the selection controls.
     }
@@ -146,28 +119,40 @@ async function useSelection(tabId: number, message: ContentMessage) {
     await sendSelectionMessage(tabId, message);
 }
 
-chrome.runtime.onStartup.addListener(() => {
-    enforceStorageAccess();
-});
+async function registerMenus() {
+    await chrome.contextMenus.removeAll();
+    const selectionOnly: chrome.contextMenus.CreateProperties = {
+        contexts: ["selection"],
+        documentUrlPatterns: ["https://*/*", "http://*/*"],
+    };
+    chrome.contextMenus.create({ ...selectionOnly, id: selectionMenuId, title: "S A P O" });
+    for (const [action, title] of SELECTION_ACTIONS) {
+        chrome.contextMenus.create({
+            ...selectionOnly,
+            id: `${selectionMenuId}-${action}`,
+            parentId: selectionMenuId,
+            title,
+        });
+    }
+}
 
-chrome.runtime.onInstalled.addListener(() => {
-    enforceStorageAccess();
-    chrome.contextMenus.removeAll(() => {
-        const selectionOnly: chrome.contextMenus.CreateProperties = {
-            contexts: ["selection"],
-            documentUrlPatterns: ["https://*/*", "http://*/*"],
-        };
-        chrome.contextMenus.create({ ...selectionOnly, id: selectionMenuId, title: "S A P O" });
-        for (const [action, title] of SELECTION_ACTIONS) {
-            chrome.contextMenus.create({
-                ...selectionOnly,
-                id: `${selectionMenuId}-${action}`,
-                parentId: selectionMenuId,
-                title,
-            });
-        }
+// Firefox recreates its persistent background page on every browser start.
+// Chrome restores menus across service worker restarts.
+if (SAPO_FIREFOX) {
+    void registerMenus();
+} else {
+    const restrictStorage = () => {
+        void chrome.storage.local
+            .setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })
+            .catch(() => undefined);
+    };
+    restrictStorage();
+    chrome.runtime.onStartup.addListener(restrictStorage);
+    chrome.runtime.onInstalled.addListener(() => {
+        restrictStorage();
+        void registerMenus();
     });
-});
+}
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
     if (tab?.id === undefined || info.editable || info.frameId) return;
@@ -184,7 +169,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         const progress = message.progress;
         if (
             sender.id === chrome.runtime.id &&
-            sender.url === chrome.runtime.getURL(offscreenPath) &&
+            sender.url === modelPage &&
             (progress?.type === "preview" || progress?.type === "output") &&
             typeof progress.value === "string"
         ) {
@@ -198,7 +183,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
             ? sender.tab?.id !== undefined && sender.frameId === 0
             : sender.url?.startsWith(chrome.runtime.getURL(""));
     if (sender.id !== chrome.runtime.id || !allowedSender) return;
-    // Ignore the service worker's messages forwarded to the private model document.
     let task: Promise<unknown>;
     switch (type) {
         case "selection:defaults":
@@ -235,7 +219,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
                 const tabId = tab?.id;
                 if (type === "tab:status") {
                     if (tabId === undefined) return false;
-                    const enabled = await sendSelectionMessage(tabId, {
+                    const enabled = await trySelectionMessage(tabId, {
                         type: "selection:status",
                     }).catch(() => false);
                     return enabled === true;
