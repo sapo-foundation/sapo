@@ -3,7 +3,7 @@ export function createManifest(browser: "chrome" | "firefox", name: string, endp
         name,
         version: "0.1.0",
         description: "Translate or respell selected text on a webpage with SAPO.",
-        icons: { 128: "sapo-icon.png" },
+        icons: { [browser === "firefox" ? 192 : 128]: "sapo-icon.png" },
         options_ui: { page: "models.html", open_in_tab: true },
     };
     const action = {
@@ -22,7 +22,17 @@ export function createManifest(browser: "chrome" | "firefox", name: string, endp
             ...common,
             manifest_version: 2 as const,
             browser_specific_settings: {
-                gecko: { id: "selection@sapo.surf", strict_min_version: "140.0" },
+                gecko: {
+                    id: "selection@sapo.surf",
+                    strict_min_version: "140.0",
+                    data_collection_permissions: {
+                        required: [
+                            "authenticationInfo",
+                            "personallyIdentifyingInfo",
+                            "websiteContent",
+                        ],
+                    },
+                },
             },
             browser_action: action,
             background: { scripts: ["background.js"], persistent: true },

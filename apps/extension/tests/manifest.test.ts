@@ -13,6 +13,10 @@ const optionalHosts = ["http://*/*", "https://*/*"];
 test("Firefox runs a persistent page and requests additional server hosts on demand", () => {
     const manifest = createManifest("firefox", "SAPO", endpoints);
     assert.equal(manifest.manifest_version, 2);
+    assert.deepEqual(manifest.icons, { 192: "sapo-icon.png" });
+    assert.deepEqual(manifest.browser_specific_settings.gecko.data_collection_permissions, {
+        required: ["authenticationInfo", "personallyIdentifyingInfo", "websiteContent"],
+    });
     assert.deepEqual(manifest.background, { scripts: ["background.js"], persistent: true });
     assert.equal(manifest.browser_action.default_popup, "popup.html");
     assert.ok(!("action" in manifest));
@@ -31,6 +35,7 @@ test("Firefox runs a persistent page and requests additional server hosts on dem
 test("Chrome keeps the MV3 worker, offscreen permission and separate host grants", () => {
     const manifest = createManifest("chrome", "SAPO", endpoints);
     assert.equal(manifest.manifest_version, 3);
+    assert.ok(!("browser_specific_settings" in manifest));
     assert.deepEqual(manifest.background, { service_worker: "background.js" });
     assert.equal(manifest.action.default_popup, "popup.html");
     assert.ok(!("browser_action" in manifest));
