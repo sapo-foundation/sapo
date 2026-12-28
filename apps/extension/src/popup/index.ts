@@ -1,3 +1,4 @@
+import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from "@sapo/client-core/constants/legal";
 import { SERVER_PRESETS, normalizeServerUrl } from "@sapo/browser-ai/config";
 import { listServerModels } from "@sapo/browser-ai/server";
 import {
@@ -381,6 +382,8 @@ async function runServerSettings(discovery: boolean) {
 
 async function initialize() {
     element<HTMLAnchorElement>("website").href = website;
+    element<HTMLAnchorElement>("privacy-policy").href = PRIVACY_POLICY_URL;
+    element<HTMLAnchorElement>("terms-of-use").href = TERMS_OF_USE_URL;
     accountButton.addEventListener("click", () => {
         void send("account:open", { signedIn: Boolean(access?.account) }).catch(fail);
     });

@@ -16,14 +16,18 @@ export default function DeleteAccountPage() {
                 <PageHeading title="Delete your SAPO account" />
                 <div class="page-prose">
                     <p>
-                        {" To delete your SAPO account, open the SAPO app and go to "}
-                        <strong>{"Settings → Data Controls → Delete account"}</strong>
-                        {" . "}
+                        {"On mobile, go to "}
+                        <strong>{"Settings → Data controls → Delete account"}</strong>
+                        {". On the website or installed web app, go to "}
+                        <strong>Settings → Delete account</strong>. Extension users can use the
+                        website.
                     </p>
                     <p>
-                        {
-                            " If you opened this page from a deletion email and SAPO is installed, try opening the link from your email again. "
-                        }
+                        Request the verification email. Open its private link within one hour while
+                        signed in to the same account. Opening it in the mobile app can complete
+                        deletion automatically. In a browser, choose{" "}
+                        <strong>Confirm account deletion</strong>. If the link expires, request
+                        another. Deletion applies across platforms.
                     </p>
                     <p>
                         {
@@ -41,12 +45,12 @@ export default function DeleteAccountPage() {
                             " Deletion removes your account and authentication data and starts background cleanup of associated subscription, usage, and quota records. Limited subscription identifiers and quota counters may remain to prevent quota resets; frozen records become eligible for cleanup 60 days after the quota period ends. Provider records, backups, and records needed for security, legal obligations, or deletion recovery may remain as explained in our "
                         }
                         <Link to="/privacy-policy/">{"Privacy Policy"}</Link>
-                        {" . Contact support to check the status of a deletion request. "}
+                        {". Contact support to check the status of a deletion request. "}
                     </p>
                     <p>
                         <strong>{"Account deletion does not cancel a subscription."}</strong>
                         {
-                            " Manage or cancel billing through Apple or Google Play. You can request account deletion without first canceling. Remove downloaded models separately in Settings → Local models. "
+                            " Manage or cancel billing through Apple or Google Play. You can request account deletion without first canceling. Remove mobile downloads in Settings → Local models. Clear website and extension data separately in your browser. "
                         }
                     </p>
                 </div>
